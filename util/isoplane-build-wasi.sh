@@ -16,7 +16,7 @@ jobs="${3:-2}"
 
 cd "$build_directory"
 CC="$wasi_sdk/bin/clang" AR="$wasi_sdk/bin/llvm-ar" RANLIB="$wasi_sdk/bin/llvm-ranlib" \
-  perl "$source_directory/Configure" linux-generic32 no-shared no-threads no-asm no-dso no-module no-engine \
+  perl "$source_directory/Configure" linux-generic32 no-shared no-threads no-asm -DOPENSSL_AES_CONST_TIME -DOPENSSL_GHASH_CONST_TIME no-dso no-module no-engine \
     no-sock no-async no-apps no-tests no-secure-memory no-ui-console \
     --with-rand-seed=getrandom --prefix="$prefix" --openssldir=/etc/ssl
 make -j"$jobs" build_libs

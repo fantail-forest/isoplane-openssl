@@ -47,6 +47,40 @@ typedef size_t size_t_aX;
         }                                                       \
     } while (0)
 
+#ifdef OPENSSL_GHASH_CONST_TIME
+/*
+ * OpenSSL's one-bit GHASH (NIST SP 800-38D, Algorithm 1). Keep the
+ * multiplier in registers and visit every input bit in the same order.
+ */
+static void gcm_init_1bit(u128 Htable[16], const u64 H[2])
+{
+    Htable[0].hi = H[0];
+    Htable[0].lo = H[1];
+}
+
+static void gcm_gmult_1bit(u64 Xi[2], const u128 Htable[16])
+{
+    u128 V = Htable[0], Z = { 0, 0 };
+    u8 *p = (u8 *)Xi;
+    unsigned int offset, bit;
+
+    for (offset = 0; offset < 16; offset += 4) {
+        u32 x = GETU32(p + offset);
+
+        for (bit = 0; bit < 32; ++bit, x <<= 1) {
+            u64 mask = 0 - (u64)(x >> 31);
+
+            Z.hi ^= V.hi & mask;
+            Z.lo ^= V.lo & mask;
+            REDUCE1BIT(V);
+        }
+    }
+    PUTU32(p, (u32)(Z.hi >> 32));
+    PUTU32(p + 4, (u32)Z.hi);
+    PUTU32(p + 8, (u32)(Z.lo >> 32));
+    PUTU32(p + 12, (u32)Z.lo);
+}
+#else
 /*-
  *
  * NOTE: TABLE_BITS and all non-4bit implementations have been removed in 3.1.
@@ -326,8 +360,10 @@ void gcm_ghash_4bit(u64 Xi[2], const u128 Htable[16], const u8 *inp,
     size_t len);
 #endif
 
+#endif /* OPENSSL_GHASH_CONST_TIME */
+
 #define GCM_MUL(ctx) ctx->funcs.gmult(ctx->Xi.u, ctx->Htable)
-#if defined(GHASH_ASM) || !defined(OPENSSL_SMALL_FOOTPRINT)
+#if !defined(OPENSSL_GHASH_CONST_TIME) && (defined(GHASH_ASM) || !defined(OPENSSL_SMALL_FOOTPRINT))
 #define GHASH(ctx, in, len) ctx->funcs.ghash((ctx)->Xi.u, (ctx)->Htable, in, len)
 /*
  * GHASH_CHUNK is "stride parameter" missioned to mitigate cache trashing
@@ -427,6 +463,11 @@ void gcm_ghash_rv64i_zvkg(u64 Xi[2], const u128 Htable[16],
 
 static void gcm_get_funcs(struct gcm_funcs_st *ctx)
 {
+#ifdef OPENSSL_GHASH_CONST_TIME
+    ctx->ginit = gcm_init_1bit;
+    ctx->gmult = gcm_gmult_1bit;
+    ctx->ghash = NULL;
+#else
     /* set defaults -- overridden below as needed */
     ctx->ginit = gcm_init_4bit;
 #if !defined(GHASH_ASM)
@@ -558,6 +599,7 @@ static void gcm_get_funcs(struct gcm_funcs_st *ctx)
     ctx->ghash = gcm_ghash_4bit;
     return;
 #endif
+#endif /* OPENSSL_GHASH_CONST_TIME */
 }
 
 void ossl_gcm_init_4bit(u128 Htable[16], const u64 H[2])

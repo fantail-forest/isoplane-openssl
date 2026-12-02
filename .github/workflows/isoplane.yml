@@ -26,11 +26,11 @@ jobs:
         run: |
           mkdir build-native
           cd build-native
-          perl ../Configure linux-x86_64 no-shared no-threads no-asm
+          perl ../Configure linux-x86_64 no-shared no-threads no-asm -DOPENSSL_AES_CONST_TIME -DOPENSSL_GHASH_CONST_TIME
           make -j2
       - name: Test native random generation and EVP
         working-directory: build-native
-        run: make test TESTS='test_rand test_evp' HARNESS_JOBS=2
+        run: make test TESTS='test_rand test_evp test_internal_modes' HARNESS_JOBS=2
       - name: Install the pinned WASI SDK
         working-directory: ${{ runner.temp }}
         run: |
