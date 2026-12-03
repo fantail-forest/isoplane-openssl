@@ -1,0 +1,8 @@
+{
+  "version": "0.1.0",
+  "upstream": {
+    "repository": "openssl/openssl",
+    "tag": "openssl-3.5.10",
+    "revision": "938b2b47eb2a7c2d12fd0f23aa14b560249883ca"
+  }
+}
