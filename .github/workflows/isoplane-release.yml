@@ -29,9 +29,18 @@ jobs:
             identical|behind) ;;
             *) echo "$REVISION is not on isoplane-revisions ($status)." >&2; exit 1 ;;
           esac
-      - name: Read the component version and verify its upstream base
+      - name: Download the revision's build
         run: |
-          gh api "repos/$GH_REPO/contents/isoplane-release.json?ref=$REVISION" -H 'Accept: application/vnd.github.raw' > component.json
+          run=$(gh api "repos/$GH_REPO/actions/runs?head_sha=$REVISION&per_page=100" --jq '
+            [.workflow_runs[] | select(.path == ".github/workflows/isoplane.yml" and .event != "pull_request" and .conclusion == "success")]
+            | first | .id // empty')
+          [ -n "$run" ] || { echo "No successful build of $REVISION exists; push a branch at it to build one." >&2; exit 1; }
+          gh run download "$run" --name openssl-wasi --dir .
+          sha256sum --check SHA256SUMS
+      - name: Verify the archived component provenance
+        run: |
+          tar -xOzf openssl-wasi.tar.gz ./component.json > component.json
+          test "$(jq -er '.revision' component.json)" = "$REVISION"
           version=$(jq -er '.version' component.json)
           # Fork release tags use stable major.minor.patch versions.
           part='(0|[1-9][0-9]*)'
@@ -43,14 +52,6 @@ jobs:
           status=$(gh api "repos/$GH_REPO/compare/$base...$REVISION" --jq .status)
           [[ "$status" = ahead || "$status" = identical ]]
           echo "TAG=v$version" >> "$GITHUB_ENV"
-      - name: Download the revision's build
-        run: |
-          run=$(gh api "repos/$GH_REPO/actions/runs?head_sha=$REVISION&per_page=100" --jq '
-            [.workflow_runs[] | select(.path == ".github/workflows/isoplane.yml" and .event != "pull_request" and .conclusion == "success")]
-            | first | .id // empty')
-          [ -n "$run" ] || { echo "No successful build of $REVISION exists; push a branch at it to build one." >&2; exit 1; }
-          gh run download "$run" --name openssl-wasi --dir .
-          sha256sum --check SHA256SUMS
       - name: Publish revision-specific WASI libraries
         run: |
           tag="$TAG"
@@ -67,7 +68,5 @@ jobs:
             gh release create "$tag" --verify-tag --draft --title "Isoplane openssl $tag" \
               --notes "Built from $REVISION. See component.json for the upstream base."
           fi
-          jq --arg revision "$REVISION" '. + {revision: $revision}' component.json > component.tmp
-          mv component.tmp component.json
           gh release upload "$tag" openssl-wasi.tar.gz SHA256SUMS component.json --clobber
           gh release edit "$tag" --draft=false --latest=false

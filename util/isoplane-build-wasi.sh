@@ -21,5 +21,11 @@ CC="$wasi_sdk/bin/clang" AR="$wasi_sdk/bin/llvm-ar" RANLIB="$wasi_sdk/bin/llvm-r
     --with-rand-seed=getrandom --prefix="$prefix" --openssldir=/etc/ssl
 make -j"$jobs" build_libs
 make install_dev
-jq --arg revision "$(git -C "$source_directory" rev-parse HEAD)" '. + {revision: $revision}' \
+source "$source_directory/VERSION.dat"
+upstream_tag="openssl-$MAJOR.$MINOR.$PATCH${PRE_RELEASE_TAG:+-$PRE_RELEASE_TAG}${BUILD_METADATA:++$BUILD_METADATA}"
+# Upstream signs release tags. Resolve the peeled commit even in shallow fork checkouts.
+upstream_ref="refs/tags/$upstream_tag^{}"
+upstream_revision=$(git ls-remote --exit-code https://github.com/openssl/openssl.git "$upstream_ref" | cut -f1)
+jq --arg revision "$(git -C "$source_directory" rev-parse HEAD)" --arg tag "$upstream_tag" --arg base "$upstream_revision" \
+  '. + {revision: $revision, upstream: {repository: "openssl/openssl", tag: $tag, revision: $base}}' \
   "$source_directory/isoplane-release.json" > "$prefix/component.json"
