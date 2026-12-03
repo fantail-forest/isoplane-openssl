@@ -21,3 +21,5 @@ CC="$wasi_sdk/bin/clang" AR="$wasi_sdk/bin/llvm-ar" RANLIB="$wasi_sdk/bin/llvm-r
     --with-rand-seed=getrandom --prefix="$prefix" --openssldir=/etc/ssl
 make -j"$jobs" build_libs
 make install_dev
+jq --arg revision "$(git -C "$source_directory" rev-parse HEAD)" '. + {revision: $revision}' \
+  "$source_directory/isoplane-release.json" > "$prefix/component.json"
