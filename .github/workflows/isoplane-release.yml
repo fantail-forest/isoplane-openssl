@@ -1,13 +1,9 @@
 name: Isoplane build release
 on:
   workflow_dispatch:
-    inputs:
-      revision:
-        description: Full commit on isoplane-revisions whose build to keep as a release
-        required: true
-        type: string
 permissions:
   contents: read
+concurrency: isoplane-component-release
 defaults:
   run:
     shell: bash
@@ -23,11 +19,11 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      REVISION: ${{ inputs.revision }}
+      REVISION: ${{ github.sha }}
     steps:
       - name: Require a landed revision
         run: |
-          [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]] || { echo "Give the full 40-character commit." >&2; exit 1; }
+          test "$GITHUB_REF" = refs/heads/isoplane-revisions
           status=$(gh api "repos/$GH_REPO/compare/isoplane-revisions...$REVISION" --jq .status)
           case "$status" in
             identical|behind) ;;
@@ -41,18 +37,36 @@ jobs:
           [ -n "$run" ] || { echo "No successful build of $REVISION exists; push a branch at it to build one." >&2; exit 1; }
           gh run download "$run" --name openssl-wasi --dir .
           sha256sum --check SHA256SUMS
+      - name: Verify the archived component provenance
+        run: |
+          tar -xOzf openssl-wasi.tar.gz ./component.json > component.json
+          test "$(jq -er '.revision' component.json)" = "$REVISION"
+          version=$(jq -er '.version' component.json)
+          # Fork release tags use stable major.minor.patch versions.
+          part='(0|[1-9][0-9]*)'
+          [[ "$version" =~ ^${part}\.${part}\.${part}$ ]]
+          upstream=$(jq -er '.upstream.repository' component.json)
+          base=$(jq -er '.upstream.revision' component.json)
+          ref=$(jq -er '.upstream.tag' component.json)
+          test "$(gh api "repos/$upstream/commits/$ref" --jq .sha)" = "$base"
+          status=$(gh api "repos/$GH_REPO/compare/$base...$REVISION" --jq .status)
+          [[ "$status" = ahead || "$status" = identical ]]
+          echo "TAG=v$version" >> "$GITHUB_ENV"
       - name: Publish revision-specific WASI libraries
         run: |
-          tag="isoplane-wasi-$REVISION"
+          tag="$TAG"
+          if ! gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$REVISION"; then
+            existing=$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq .object.sha)
+            test "$existing" = "$REVISION" || { echo "$tag already identifies $existing." >&2; exit 1; }
+          fi
           if draft=$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null); then
             if [ "$draft" = false ]; then
               echo "Release $tag is already published."
               exit 0
             fi
           else
-            gh release create "$tag" --target "$REVISION" --draft --prerelease \
-              --title "Isoplane WASI libraries $REVISION" \
-              --notes 'Static WASI OpenSSL libraries built and tested from this revision. Includes the original license and source identity.'
+            gh release create "$tag" --verify-tag --draft --title "Isoplane openssl $tag" \
+              --notes "Built from $REVISION. See component.json for the upstream base."
           fi
-          gh release upload "$tag" openssl-wasi.tar.gz SHA256SUMS --clobber
+          gh release upload "$tag" openssl-wasi.tar.gz SHA256SUMS component.json --clobber
           gh release edit "$tag" --draft=false --latest=false
